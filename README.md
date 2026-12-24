@@ -45,9 +45,10 @@ The log shows `[Mimi Gateway] Servidor iniciado na porta 9000` when the mod is l
 
 ## Tested with
 
-Dedicated servers of build 146 and of v159.6, with Java 17: the mod loads, a client connects,
-the state arrives as JSON, and `MSG` and `BUILD` reach the game. It has not been tried in the
-game with a window.
+Dedicated servers of build 146 and of v159.6, with Java 17: the mod loads, a client connects
+and the state arrives as JSON, about five times a second. On v159.6, `MSG` was logged by the
+server and a wall placed with `BUILD` showed up in the next state; on build 146 only `MSG` was
+tried. The mod has not been tried in the game with a window.
 
 Known limits, found on v159.6:
 
