@@ -1,0 +1,23 @@
+plugins{
+    id "java"
+    id "application"
+}
+
+sourceCompatibility = JavaVersion.VERSION_17
+targetCompatibility = JavaVersion.VERSION_17
+
+repositories{
+    mavenCentral()
+}
+
+dependencies{
+    // The real client/net classes we need (mindustry.net.*, arc.*) are already
+    // compiled into the official server jar as a fat jar: using it directly
+    // is far more reliable than waiting on an on-demand jitpack build of a
+    // specific tag, which is not pre-built and may never succeed.
+    implementation files("libs/server-release.jar")
+}
+
+application{
+    mainClass = 'mimi.BotClient'
+}
