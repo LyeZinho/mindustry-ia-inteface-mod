@@ -252,10 +252,27 @@ function communicationLoop() {
                 let ready = inputReader.ready();
                 if (ready) {
                     let command = inputReader.readLine();
-                    if (command != null && command.length > 0) {
+                    if (command == null) {
+                        // The peer closed its side (clean EOF): PrintWriter never
+                        // throws on a dead socket, so this is the only signal we get
+                        // that this client is gone. Without this, the loop below
+                        // keeps "servicing" a ghost client forever, the server never
+                        // calls accept() again, and every later connection attempt
+                        // just queues up until the OS backlog fills and even new
+                        // connects start timing out.
+                        if (config.debug) Log.info("[Mimi Gateway] Cliente desconectou (EOF)");
+                        break;
+                    }
+                    if (command.length > 0) {
                         processCommand(command);
                     }
                 }
+            }
+            if (outputWriter != null && outputWriter.checkError()) {
+                // A broken pipe on this PrintWriter is swallowed, not thrown: this is
+                // the write-side equivalent of the EOF check above.
+                if (config.debug) Log.info("[Mimi Gateway] Erro de escrita detectado, encerrando conexão");
+                break;
             }
             
             java.lang.Thread.sleep(50); // ~20Hz loop
