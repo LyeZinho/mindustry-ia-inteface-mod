@@ -108,6 +108,65 @@ let playerUnitId = -1;
 let lastActionFailed = false;
 let lastInventoryState = {}; // Track previous inventory for delta computation
 
+// Blocos pedidos por BUILD/PLAYER_BUILD que já foram pagos e aguardam o tempo
+// de construção: {tileKey, tile, blockType, team, rotation, readyAt, label}
+let pendingBuilds = [];
+
+function tileKeyOf(tile) {
+    return tile.x + "," + tile.y;
+}
+
+// Atraso de construção: o jogo não oferece, numa instância sem janela, o
+// mesmo mecanismo de progresso que um jogador vê a construir; em vez de
+// colocar o bloco pronto e de graça, estima-se um atraso a partir do que ele
+// custa (300 ms por unidade de recurso pedida, entre 1.5 s e 10 s).
+function buildDelayMs(requirements) {
+    let total = 0;
+    for (let i = 0; i < requirements.length; i++) total += requirements[i][1];
+    return Math.min(10000, Math.max(1500, total * 300));
+}
+
+// Verifica os recursos, cobra-os do núcleo e agenda a colocação do bloco
+// para daqui a buildDelayMs(requirements). Devolve null se agendou, ou uma
+// mensagem de erro (incluindo "já em construção").
+function queueBuild(tile, blockType, team, rotation, requirements, label) {
+    let key = tileKeyOf(tile);
+    if (pendingBuilds.some(p => p.tileKey === key)) {
+        return "já em construção em " + key;
+    }
+    let failure = chargeRequirements(team, requirements);
+    if (failure != null) return failure;
+    let delay = buildDelayMs(requirements);
+    pendingBuilds.push({
+        tileKey: key, tile: tile, blockType: blockType, team: team,
+        rotation: rotation, readyAt: java.lang.System.currentTimeMillis() + delay, label: label,
+    });
+    Log.info("[Mimi Gateway] A construir: " + label + " em " + key + ", pronto em " + (delay / 1000) + "s");
+    return null;
+}
+
+// Coloca os blocos cujo tempo de construção já passou. Chamado a cada volta
+// do loop de comunicação, não apenas quando o estado é enviado.
+function processPendingBuilds() {
+    if (pendingBuilds.length === 0) return;
+    let now = java.lang.System.currentTimeMillis();
+    let stillPending = [];
+    for (let i = 0; i < pendingBuilds.length; i++) {
+        let build = pendingBuilds[i];
+        if (now < build.readyAt) {
+            stillPending.push(build);
+            continue;
+        }
+        try {
+            build.tile.setNet(build.blockType, build.team, build.rotation);
+            Log.info("[Mimi Gateway] Construção concluída: " + build.label + " em " + build.tileKey);
+        } catch (e) {
+            Log.err("[Mimi Gateway] Erro ao concluir construção de " + build.label + ": " + e);
+        }
+    }
+    pendingBuilds = stillPending;
+}
+
 // ============================================================================
 // PHASE 2: Socket Server Implementation
 // ============================================================================
@@ -179,6 +238,8 @@ function startSocketServer() {
 function communicationLoop() {
     while (isConnected && clientSocket != null && !clientSocket.isClosed()) {
         try {
+            processPendingBuilds();
+
             // PHASE 5: Send state periodically
             if (tickCounter >= config.updateInterval) {
                 sendGameState();
@@ -717,46 +778,20 @@ function handlePlayerBuildCommand(parts) {
         return;
     }
 
-    let blockCosts = {
-        "duo":               [["copper", 35]],
-        "copper-wall":       [["copper", 6]],
-        "solar-panel":       [["copper", 40], ["lead", 35]],
-        "mechanical-drill":  [["copper", 12]]
-    };
-    let costs = blockCosts[blockName];
-    if (costs != null) {
-        let coreData = Team.sharded.data();
-        let core = coreData != null ? coreData.core() : null;
-        if (core == null || core.items == null) {
-            lastActionFailed = true;
-            Log.info("[Mimi Gateway] PLAYER_BUILD: core inacessível para verificar recursos");
-            return;
-        }
-        for (let i = 0; i < costs.length; i++) {
-            let itemName = costs[i][0];
-            let needed = costs[i][1];
-            let item = Vars.content.items().find(it => it.name === itemName);
-            if (item == null || core.items.get(item) < needed) {
-                lastActionFailed = true;
-                Log.info("[Mimi Gateway] PLAYER_BUILD: recursos insuficientes (" + itemName + " necessário=" + needed + ") para " + blockName);
-                return;
-            }
-        }
-        for (let i = 0; i < costs.length; i++) {
-            let itemName = costs[i][0];
-            let needed = costs[i][1];
-            let item = Vars.content.items().find(it => it.name === itemName);
-            core.items.remove(item, needed);
-        }
-    }
-
     let rotation = parts.length > 3 ? parseInt(parts[3]) : 0;
     if (isNaN(rotation) || rotation < 0 || rotation > 3) rotation = 0;
     try {
-        Call.constructBlock(Team.sharded, tile, blockType, rotation);
-        Log.info("[Mimi Gateway] PLAYER_BUILD: " + blockName + " em (" + targetTileX + "," + targetTileY + ") rotation=" + rotation);
+        let failure = queueBuild(
+            tile, blockType, Team.sharded, rotation, blockRequirements(blockType),
+            blockName
+        );
+        if (failure != null) {
+            lastActionFailed = true;
+            Log.info("[Mimi Gateway] PLAYER_BUILD: " + failure);
+        }
     } catch (e) {
         Log.err("[Mimi Gateway] Erro ao construir: " + e);
+        lastActionFailed = true;
     }
 }
 
@@ -904,6 +939,44 @@ function sendLine(str) {
     }
 }
 
+// Devolve [[itemName, amount], ...] a partir dos requisitos reais do bloco
+// (Block.requirements), em vez de uma tabela fixa que só conhece alguns blocos.
+function blockRequirements(blockType) {
+    let reqs = blockType.requirements;
+    if (reqs == null) return [];
+    let out = [];
+    for (let i = 0; i < reqs.length; i++) {
+        out.push([reqs[i].item.name, reqs[i].amount]);
+    }
+    return out;
+}
+
+// Verifica se o núcleo da equipa tem os recursos pedidos e, se tiver,
+// remove-os. Devolve null se gastou os recursos, ou uma mensagem de erro.
+function chargeRequirements(team, requirements) {
+    if (requirements.length === 0) return null;
+    let coreData = team.data();
+    let core = coreData != null ? coreData.core() : null;
+    if (core == null || core.items == null) {
+        return "núcleo inacessível para verificar recursos";
+    }
+    for (let i = 0; i < requirements.length; i++) {
+        let itemName = requirements[i][0];
+        let needed = requirements[i][1];
+        let item = Vars.content.items().find(it => it.name === itemName);
+        if (item == null || core.items.get(item) < needed) {
+            return "recursos insuficientes (" + itemName + " necessário=" + needed + ")";
+        }
+    }
+    for (let i = 0; i < requirements.length; i++) {
+        let itemName = requirements[i][0];
+        let needed = requirements[i][1];
+        let item = Vars.content.items().find(it => it.name === itemName);
+        core.items.remove(item, needed);
+    }
+    return null;
+}
+
 function handleBuildCommand(parts) {
     if (parts.length < 4) {
         Log.info("[Mimi Gateway] BUILD: parâmetros insuficientes");
@@ -918,21 +991,33 @@ function handleBuildCommand(parts) {
     let blockType = Vars.content.blocks().find(b => b.name === blockName);
     if (blockType == null) {
         Log.info("[Mimi Gateway] Bloco não encontrado: " + blockName);
+        lastActionFailed = true;
         return;
     }
     
     let worldTile = gridToTile(targetX, targetY);
     if (worldTile == null) {
         Log.info("[Mimi Gateway] Tile inválido: " + targetX + "," + targetY);
+        lastActionFailed = true;
+        return;
+    }
+    if (worldTile.solid() || worldTile.block().name !== "air") {
+        Log.info("[Mimi Gateway] BUILD: tile ocupado/sólido em " + targetX + "," + targetY +
+            " bloco=" + worldTile.block().name);
+        lastActionFailed = true;
         return;
     }
     
     try {
         let team = Vars.player != null ? Vars.player.team() : Team.sharded;
-        worldTile.setNet(blockType, team, rotation);
-        Log.info("[Mimi Gateway] Construído: " + blockName + " em " + targetX + "," + targetY);
+        let failure = queueBuild(worldTile, blockType, team, rotation, blockRequirements(blockType), blockName);
+        if (failure != null) {
+            Log.info("[Mimi Gateway] BUILD: " + failure);
+            lastActionFailed = true;
+        }
     } catch (e) {
         Log.err("[Mimi Gateway] Erro ao construir: " + e);
+        lastActionFailed = true;
     }
 }
 

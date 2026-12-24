@@ -52,11 +52,17 @@ tried. The mod has not been tried in the game with a window.
 
 Known limits, found on v159.6:
 
-- `BUILD` places a block at once and for free, whatever is in the core.
 - `BUILD` takes tiles counted from the core (`x = tile - core + 15`), while
   `GET_BUILD_CANDIDATES` answers with tiles of the map.
 - On a map without the ores the mod knows by name, `SCAN_ORES` finds none.
 - The items in `resources` depend on the planet of the map.
+- `BUILD` and `PLAYER_BUILD` charge the block's real cost and only place it after a
+  delay the mod estimates from that cost (1.5 s to 10 s): `mindustry.gen.Call` has no
+  `constructBlock` reachable from a script, so this is not Mindustry's own construction
+  animation.
+- `PLAYER_BUILD` needs a spawned player unit; on the dedicated server tried here it
+  never spawned (`[Mimi Gateway] PLAYER_BUILD: player unit não encontrada`), unrelated
+  to the cost and delay fix. Not fixed yet.
 
 ## License
 

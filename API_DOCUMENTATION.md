@@ -209,9 +209,15 @@ BUILD;block_name;x;y;rotation
 - `rotation` (number, optional): Rotation 0-3 (default: 0)
 
 **Requirements**:
-- Sufficient resources for block
-- Valid tile location
-- Adjacent to existing structure or core
+- Sufficient resources for the block (its real build cost, `Block.requirements`),
+  taken from the team's core the moment the command is accepted
+- Valid, empty tile location
+
+**What happens**: the resources are taken at once, but the block itself only appears
+after a delay (300 ms per unit of resource spent, between 1.5 s and 10 s) — this is the
+mod's own estimate of build time, not Mindustry's native construction animation, which
+is not reachable from a script. A second `BUILD` at the same tile while one is still
+pending fails instead of charging twice.
 
 **Example**:
 ```python
@@ -220,12 +226,14 @@ client.send_command("BUILD;wall;10;10;0")     # Build wall
 client.send_command("BUILD;router;12;12;0")   # Build router
 ```
 
-**Response**: None (check logs or state updates)
+**Response**: None (check logs or state updates; the block appears in `buildings` once
+built)
 
-**Error Cases**:
-- Insufficient resources: Command ignored
-- Invalid location: Command ignored  
-- Invalid block name: Logged error
+**Error Cases** (logged, `actionFailed` true in the next state):
+- Insufficient resources
+- Tile invalid, solid, or already occupied
+- Another `BUILD` already pending on that tile
+- Invalid block name
 
 ---
 
