@@ -39,9 +39,12 @@ things make this work without one:
 
 ## Known limitations (expected, scoped out of this spike on purpose)
 
-- No movement, building, or combat yet: the bot joins and sits idle as a
-  spectator (the gateway mod's own `PlayerJoin` hook sets every joining
-  player to `Team.derelict`).
+- No movement, building, or combat input sent from the bot yet: joining now
+  gives MiMi a real unit (`Team.sharded`, a `poly` spawned at the core —
+  `scripts/main.js`'s `PlayerJoin` hook special-cases her by name instead of
+  setting her to spectator like a human), but nothing drives it. Verified
+  headless: `status` shows `1 units / 0 enemies` and `[P] MiMi` under
+  `Team.sharded`, not the spectator team.
 - A chat message broadcast by the server throws a swallowed
   `NullPointerException` (`ui.chatfrag` is null) — harmless (the connection
   stays open), not yet fixed.

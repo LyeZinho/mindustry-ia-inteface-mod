@@ -1447,9 +1447,32 @@ function init() {
     Log.info("[Mimi Gateway] Intervalo de atualização: " + config.updateInterval + " ticks");
     Log.info("==============================================");
     
-    // Spectator mode: any human player who joins is set to Team.derelict
+    // Spectator mode for human spectators; "MiMi" (the bot client) is instead
+    // given a real unit on the defending team, so she plays rather than
+    // watches: a name match is all a joining connection gives us to tell them
+    // apart, since both arrive through the exact same handshake.
     Events.on(EventType.PlayerJoin, event => {
         let p = event.player;
+        if (p.name === "MiMi") {
+            p.team(Team.sharded);
+            try {
+                let coreData = Team.sharded.data();
+                let core = coreData != null ? coreData.core() : null;
+                let polyType = Vars.content.units().find(u => u.name === "poly");
+                if (core != null && polyType != null) {
+                    let unit = polyType.create(Team.sharded);
+                    unit.set(core.x, core.y);
+                    unit.add();
+                    p.unit(unit);
+                    Log.info("[Mimi Gateway] MiMi joined: given a poly unit at the core");
+                } else {
+                    Log.warn("[Mimi Gateway] MiMi joined but no core/poly type was found yet");
+                }
+            } catch (e) {
+                Log.err("[Mimi Gateway] Error giving MiMi a unit: " + e);
+            }
+            return;
+        }
         p.team(Team.derelict);
         Call.sendMessage("[yellow][Mimi AI] Você entrou como espectador. Aproveite o treinamento!");
         Log.info("[Mimi Gateway] Player " + p.name + " set to spectator (Team.derelict)");
