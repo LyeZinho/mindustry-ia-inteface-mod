@@ -39,12 +39,16 @@ things make this work without one:
 
 ## Known limitations (expected, scoped out of this spike on purpose)
 
-- No movement, building, or combat input sent from the bot yet: joining now
-  gives MiMi a real unit (`Team.sharded`, a `poly` spawned at the core —
-  `scripts/main.js`'s `PlayerJoin` hook special-cases her by name instead of
-  setting her to spectator like a human), but nothing drives it. Verified
-  headless: `status` shows `1 units / 0 enemies` and `[P] MiMi` under
-  `Team.sharded`, not the spectator team.
+- Real movement is proven, but not yet goal-directed: `update()` drives the
+  unit in a slow circle via `Call.clientSnapshot` (the same packet the real
+  client sends every tick to report its unit's position), just to prove the
+  path from "bot process" to "visibly moves on the server" end to end.
+  Verified headless: the unit's own `x`/`y` (read live through the server's
+  `js` console) moved continuously and consistently over several seconds
+  while the bot ran, e.g. `(1319, 753) -> (1312, 790) -> (1271, 819) ->
+  (1306, 721) -> (1204, 739)`.
+- No building yet, and no AI: the movement is a fixed pattern, not a
+  decision.
 - A chat message broadcast by the server throws a swallowed
   `NullPointerException` (`ui.chatfrag` is null) — harmless (the connection
   stays open), not yet fixed.
@@ -57,8 +61,11 @@ things make this work without one:
 
 ## Next (not yet started)
 
-- Take control of a real unit through the normal game systems (movement,
-  building queue) instead of sitting idle.
+- Replace the fixed circling pattern with real steering toward an AI-chosen
+  goal (a build site, a threat, a resupply point).
+- Building: send the client-side build-plan equivalent (`Call.clientPlanSnapshot`,
+  seen alongside `clientSnapshot` in the real `NetClient.sync()`), the same
+  way movement is sent now.
 - Bridge this client to MiMi's decision loop, the same way `modules/mindustry`
   already talks to the gateway mod today.
 - Decide whether this replaces the current TCP/JSON gateway bridge entirely,

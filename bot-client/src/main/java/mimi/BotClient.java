@@ -127,8 +127,31 @@ public class BotClient implements ApplicationListener{
         net.connect(host, port, () -> Log.info("[BotClient] connect() callback fired"));
     }
 
+    private int lastSent = 0;
+    private float moveAngle = 0f;
+
     @Override
     public void update(){
-        // Nothing yet: phase 1 only proves the join handshake.
+        if(player == null || player.dead() || player.unit() == null) return;
+
+        var unit = player.unit();
+        // Phase 3 spike: prove a real movement command, sent the same way the
+        // actual client does (Call.clientSnapshot, which reports this unit's
+        // position as authoritative), moves the unit server-side. A slow
+        // circle around its spawn point is just something visibly not-zero;
+        // real steering/pathing toward an AI-chosen goal is the next step.
+        moveAngle += 0.01f;
+        unit.x += (float)Math.cos(moveAngle) * 0.6f;
+        unit.y += (float)Math.sin(moveAngle) * 0.6f;
+
+        Call.clientSnapshot(
+            lastSent++, unit.id, false,
+            unit.x, unit.y, unit.x, unit.y,
+            moveAngle * 57.3f, 0f,
+            0f, 0f, null,
+            false, false, false, false,
+            null, 0, null,
+            unit.x, unit.y, 300f, 300f
+        );
     }
 }
