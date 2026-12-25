@@ -39,23 +39,21 @@ things make this work without one:
 
 ## Known limitations (expected, scoped out of this spike on purpose)
 
-- Real movement is proven, but not yet goal-directed: `update()` drives the
-  unit in a slow circle via `Call.clientSnapshot` (the same packet the real
-  client sends every tick to report its unit's position), just to prove the
-  path from "bot process" to "visibly moves on the server" end to end.
-  Verified headless: the unit's own `x`/`y` (read live through the server's
-  `js` console) moved continuously and consistently over several seconds
-  while the bot ran, e.g. `(1319, 753) -> (1312, 790) -> (1271, 819) ->
-  (1306, 721) -> (1204, 739)`.
-- Real building is proven too, and a fixed one-off, not a decision yet:
-  `update()` queues one `BuildPlan` (a copper-wall, two tiles from the unit)
-  onto the unit's own `plans` queue and reports it every `clientSnapshot` —
-  the exact mechanism a real client uses, no server-side shortcut. Verified
-  headless: `Vars.world.tile(118, 73).build` became a real
-  `Building[118,73]:copper-wall` a few seconds after the plan was queued,
-  and the core's copper stock was spent for it.
-- No AI yet: both the movement pattern and the build plan are fixed, not a
-  decision from anything mindustry-related in the MiMi side of the stack.
+- Real movement and building are both proven, now driven over a small TCP
+  control channel instead of a fixed pattern: `MOVE x y` steers the unit
+  toward a world position, `BUILD block x y` queues one build plan, both
+  through the exact same mechanisms as before (`Call.clientSnapshot`
+  reporting position, the unit's own `plans` queue). Verified headless:
+  `MOVE 1600 700` moved the unit there (`x=1597 y=698` a few seconds later),
+  then `BUILD copper-wall 157 52` produced a real
+  `Building#211[157,52]:copper-wall` and spent the core's copper.
+- Picking *where* to build still needs a clear tile: the control channel
+  does not check buildability, same as a real player's click would still
+  need a sane target. A forest tile rejected a build silently (no plan ever
+  completed) during testing; this is normal Mindustry behaviour, not a bug
+  in the control channel.
+- No AI yet: whatever drives the control channel today is me, by hand, over
+  a raw socket. Nothing in the MiMi stack sends these commands yet.
 - A chat message broadcast by the server throws a swallowed
   `NullPointerException` (`ui.chatfrag` is null) — harmless (the connection
   stays open), not yet fixed.
@@ -66,13 +64,26 @@ things make this work without one:
   loop is exercised (physical movement, building, combat).
 - Not yet wired to MiMi's AI: this is the connection layer only.
 
+## Control protocol
+
+The bot opens a newline-delimited TCP control port at `<game port> + 1`
+(e.g. game on 6567 -> control on 6568), independent of the game protocol
+itself:
+
+```
+MOVE <x> <y>            -- steer toward this world position
+BUILD <block> <x> <y>   -- queue one build plan at this tile
+STATUS                  -- one-line reply with position/building state
+```
+
 ## Next (not yet started)
 
-- Replace the fixed circling/build pattern with real steering + building
-  decisions from an AI (reuse the mimi play decide() loop already used by
-  `mimi play mindustry` and the desktop app's own play-together button).
-- Bridge this client to that decision loop, the same way `modules/mindustry`
-  already talks to the gateway mod today.
+- Replace manual socket commands with real decisions from an AI (reuse the
+  mimi play decide() loop already used by `mimi play mindustry` and the
+  desktop app's own play-together button) -- wire a Rust client for this
+  same control protocol into `modules/mindustry`.
+- Buildability checks before sending BUILD (air tile, in range, affordable),
+  so a bad target fails loudly instead of silently never completing.
 - Decide whether this replaces the current TCP/JSON gateway bridge entirely,
   or the two coexist (gateway for reading state cheaply, this client purely
   for being visibly, verifiably present as a player).

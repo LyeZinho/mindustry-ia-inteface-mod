@@ -125,50 +125,116 @@ public class BotClient implements ApplicationListener{
         });
 
         net.connect(host, port, () -> Log.info("[BotClient] connect() callback fired"));
+
+        startControlServer();
+    }
+
+    // --- Control channel -------------------------------------------------
+    // A minimal newline-delimited TCP protocol so an external decision maker
+    // (MiMi's own decide() loop, today running against the mimi-gateway mod
+    // for reading state) can tell this real network player what to do, one
+    // command at a time, instead of the fixed circle+wall this spike started
+    // with. Intentionally as small as the gateway's own protocol:
+    //   MOVE <x> <y>            -- steer toward this world position
+    //   BUILD <block> <x> <y>   -- queue one build plan at this tile
+    //   STATUS                  -- one-line reply with position/building state
+    private volatile float targetX = Float.NaN, targetY = Float.NaN;
+    private final java.util.concurrent.ConcurrentLinkedQueue<String> pendingBuilds = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    private void startControlServer(){
+        int controlPort = port + 1;
+        new Thread(() -> {
+            try(var server = new java.net.ServerSocket(controlPort)){
+                Log.info("[BotClient] control channel listening on @", controlPort);
+                while(true){
+                    try(var socket = server.accept();
+                        var in = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream()));
+                        var out = new java.io.PrintWriter(socket.getOutputStream(), true)){
+                        String line;
+                        while((line = in.readLine()) != null){
+                            out.println(handleControlCommand(line.trim()));
+                        }
+                    }catch(Exception e){
+                        Log.err("[BotClient] control connection error: @", e);
+                    }
+                }
+            }catch(Exception e){
+                Log.err("[BotClient] control server failed: @", e);
+            }
+        }, "bot-control").start();
+    }
+
+    private String handleControlCommand(String line){
+        var parts = line.split("\\s+");
+        if(parts.length == 0 || parts[0].isEmpty()) return "ERR empty command";
+        try{
+            switch(parts[0].toUpperCase()){
+                case "MOVE" -> {
+                    targetX = Float.parseFloat(parts[1]);
+                    targetY = Float.parseFloat(parts[2]);
+                    return "OK moving to " + targetX + "," + targetY;
+                }
+                case "BUILD" -> {
+                    pendingBuilds.add(parts[1] + " " + parts[2] + " " + parts[3]);
+                    return "OK build queued";
+                }
+                case "STATUS" -> {
+                    if(player == null || player.unit() == null) return "OK not joined yet";
+                    var u = player.unit();
+                    return "OK x=" + u.x + " y=" + u.y + " building=" + u.updateBuilding() + " plans=" + u.plans.size;
+                }
+                default -> {
+                    return "ERR unknown command " + parts[0];
+                }
+            }
+        }catch(Exception e){
+            return "ERR " + e;
+        }
     }
 
     private int lastSent = 0;
-    private float moveAngle = 0f;
-    private boolean queuedBuild = false;
 
     @Override
     public void update(){
         if(player == null || player.dead() || player.unit() == null) return;
 
         var unit = player.unit();
-        // Phase 3 spike: prove a real movement command, sent the same way the
-        // actual client does (Call.clientSnapshot, which reports this unit's
-        // position as authoritative), moves the unit server-side. A slow
-        // circle around its spawn point is just something visibly not-zero;
-        // real steering/pathing toward an AI-chosen goal is the next step.
-        // Stops once a build is queued: Mindustry only builds a plan once the
-        // unit stays close enough to it, same as a human would have to.
-        if(!queuedBuild){
-            moveAngle += 0.01f;
-            unit.x += (float)Math.cos(moveAngle) * 0.6f;
-            unit.y += (float)Math.sin(moveAngle) * 0.6f;
+
+        // Movement: steer toward the latest MOVE target at a fixed speed,
+        // reported every tick through Call.clientSnapshot -- the same packet
+        // the real client sends to report its unit's position as
+        // authoritative. Idle (no target yet) until the first MOVE arrives.
+        if(!Float.isNaN(targetX)){
+            float dx = targetX - unit.x, dy = targetY - unit.y;
+            float dist = (float)Math.sqrt(dx * dx + dy * dy);
+            if(dist > 4f){
+                unit.x += dx / dist * 1.2f;
+                unit.y += dy / dist * 1.2f;
+            }
         }
 
-        // Phase 4 spike: prove real building too. A real client never asks the
-        // server to place a block directly -- it queues a BuildPlan on its own
-        // unit (the same one control.input would queue from a mouse click) and
-        // keeps reporting it every clientSnapshot; the server's own building
-        // system does the rest (consumes resources, takes real time, confirms
-        // with Call.constructFinish once done), the same as for a human.
-        if(!queuedBuild){
-            queuedBuild = true;
-            var wall = content.block("copper-wall");
-            int tx = (int)(unit.x / 8) + 2;
-            int ty = (int)(unit.y / 8);
-            unit.plans.addLast(new mindustry.entities.units.BuildPlan(tx, ty, 0, wall));
+        // Building: queue any BUILD commands received since the last tick
+        // onto the unit's own plans queue, the same one a real client's
+        // mouse-driven input would populate; the server's own building
+        // system does the rest (consumes resources, takes real time).
+        String buildCmd;
+        while((buildCmd = pendingBuilds.poll()) != null){
+            var fields = buildCmd.split(" ");
+            var block = content.block(fields[0]);
+            if(block == null){
+                Log.warn("[BotClient] unknown block in BUILD command: @", fields[0]);
+                continue;
+            }
+            int tx = Integer.parseInt(fields[1]), ty = Integer.parseInt(fields[2]);
+            unit.plans.addLast(new mindustry.entities.units.BuildPlan(tx, ty, 0, block));
             unit.updateBuilding(true);
-            Log.info("[BotClient] queued a copper-wall build plan at tile (@, @)", tx, ty);
+            Log.info("[BotClient] queued @ build plan at tile (@, @)", fields[0], tx, ty);
         }
 
         Call.clientSnapshot(
             lastSent++, unit.id, false,
             unit.x, unit.y, unit.x, unit.y,
-            moveAngle * 57.3f, 0f,
+            0f, 0f,
             0f, 0f, null,
             false, false, false, true,
             null, 0, unit.plans,
