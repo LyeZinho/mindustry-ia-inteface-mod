@@ -129,6 +129,7 @@ public class BotClient implements ApplicationListener{
 
     private int lastSent = 0;
     private float moveAngle = 0f;
+    private boolean queuedBuild = false;
 
     @Override
     public void update(){
@@ -140,17 +141,37 @@ public class BotClient implements ApplicationListener{
         // position as authoritative), moves the unit server-side. A slow
         // circle around its spawn point is just something visibly not-zero;
         // real steering/pathing toward an AI-chosen goal is the next step.
-        moveAngle += 0.01f;
-        unit.x += (float)Math.cos(moveAngle) * 0.6f;
-        unit.y += (float)Math.sin(moveAngle) * 0.6f;
+        // Stops once a build is queued: Mindustry only builds a plan once the
+        // unit stays close enough to it, same as a human would have to.
+        if(!queuedBuild){
+            moveAngle += 0.01f;
+            unit.x += (float)Math.cos(moveAngle) * 0.6f;
+            unit.y += (float)Math.sin(moveAngle) * 0.6f;
+        }
+
+        // Phase 4 spike: prove real building too. A real client never asks the
+        // server to place a block directly -- it queues a BuildPlan on its own
+        // unit (the same one control.input would queue from a mouse click) and
+        // keeps reporting it every clientSnapshot; the server's own building
+        // system does the rest (consumes resources, takes real time, confirms
+        // with Call.constructFinish once done), the same as for a human.
+        if(!queuedBuild){
+            queuedBuild = true;
+            var wall = content.block("copper-wall");
+            int tx = (int)(unit.x / 8) + 2;
+            int ty = (int)(unit.y / 8);
+            unit.plans.addLast(new mindustry.entities.units.BuildPlan(tx, ty, 0, wall));
+            unit.updateBuilding(true);
+            Log.info("[BotClient] queued a copper-wall build plan at tile (@, @)", tx, ty);
+        }
 
         Call.clientSnapshot(
             lastSent++, unit.id, false,
             unit.x, unit.y, unit.x, unit.y,
             moveAngle * 57.3f, 0f,
             0f, 0f, null,
-            false, false, false, false,
-            null, 0, null,
+            false, false, false, true,
+            null, 0, unit.plans,
             unit.x, unit.y, 300f, 300f
         );
     }

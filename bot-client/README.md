@@ -47,8 +47,15 @@ things make this work without one:
   `js` console) moved continuously and consistently over several seconds
   while the bot ran, e.g. `(1319, 753) -> (1312, 790) -> (1271, 819) ->
   (1306, 721) -> (1204, 739)`.
-- No building yet, and no AI: the movement is a fixed pattern, not a
-  decision.
+- Real building is proven too, and a fixed one-off, not a decision yet:
+  `update()` queues one `BuildPlan` (a copper-wall, two tiles from the unit)
+  onto the unit's own `plans` queue and reports it every `clientSnapshot` —
+  the exact mechanism a real client uses, no server-side shortcut. Verified
+  headless: `Vars.world.tile(118, 73).build` became a real
+  `Building[118,73]:copper-wall` a few seconds after the plan was queued,
+  and the core's copper stock was spent for it.
+- No AI yet: both the movement pattern and the build plan are fixed, not a
+  decision from anything mindustry-related in the MiMi side of the stack.
 - A chat message broadcast by the server throws a swallowed
   `NullPointerException` (`ui.chatfrag` is null) — harmless (the connection
   stays open), not yet fixed.
@@ -61,12 +68,10 @@ things make this work without one:
 
 ## Next (not yet started)
 
-- Replace the fixed circling pattern with real steering toward an AI-chosen
-  goal (a build site, a threat, a resupply point).
-- Building: send the client-side build-plan equivalent (`Call.clientPlanSnapshot`,
-  seen alongside `clientSnapshot` in the real `NetClient.sync()`), the same
-  way movement is sent now.
-- Bridge this client to MiMi's decision loop, the same way `modules/mindustry`
+- Replace the fixed circling/build pattern with real steering + building
+  decisions from an AI (reuse the mimi play decide() loop already used by
+  `mimi play mindustry` and the desktop app's own play-together button).
+- Bridge this client to that decision loop, the same way `modules/mindustry`
   already talks to the gateway mod today.
 - Decide whether this replaces the current TCP/JSON gateway bridge entirely,
   or the two coexist (gateway for reading state cheaply, this client purely
